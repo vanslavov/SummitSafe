@@ -24,7 +24,7 @@ SummitSafe/
     │
     ├── logic/                # Logic & health algorithms
     │   ├── health_monitor.h / .cpp # Evaluates "Normal behavior?" condition
-    │   └── emergency_fsm.h / .cpp  # Manages Polling -> Pending -> Sending state transitions
+    │   └── emergency_fsm.h / .cpp  # MAIN FSM (finite state machine): Manages Polling -> Pending -> Sending state transitions
     │
     └── utils/                # Power management & helpers
         └── power_manager.h / .cpp  # Routines for ESP32 light/deep sleep 
@@ -51,8 +51,7 @@ SummitSafe/
 
 ## System Algorithm
 ```text
-The SummitSafe firmware is organized around a
-three-state Finite State Machine (FSM):
+The SummitSafe firmware is organized around a three-state Finite State Machine (FSM):
 
 - **POLLING:** Continuously monitors sensor inputs and manual emergency activation.
 - **PENDING:** Activates user feedback and GPS, allowing the user to dismiss the emergency.
