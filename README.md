@@ -22,12 +22,12 @@ SummitSafe/
     │   ├── rf_transmitter.h / .cpp # RFM96W + MOSFET 5W PA control
     │   └── user_feedback.h / .cpp  # Buzzer, LEDs, Two-step button
     │
-    ├── logic/                # Business logic & health algorithms
+    ├── logic/                # Logic & health algorithms
     │   ├── health_monitor.h / .cpp # Evaluates "Normal behavior?" condition
-    │   └── emergency_fsm.h / .cpp  # Manages Polling -> Pending -> Sending state transitions
+    │   └── emergency_fsm.h / .cpp  # MAIN FSM (finite state machine): Manages Polling -> Pending -> Sending state transitions
     │
     └── utils/                # Power management & helpers
-        └── power_manager.h / .cpp  # ESP32 light/deep sleep routines
+        └── power_manager.h / .cpp  # Routines for ESP32 light/deep sleep 
 ```
 
 ## Sensors to code
@@ -47,5 +47,14 @@ SummitSafe/
         ├─► Controls [ drivers/user_feedback ]  (Triggers Buzzer & LEDs in PENDING)
         ├─► Controls [ drivers/gps_module ]     (Powers on GPS in PENDING)
         └─► Controls [ drivers/rf_transmitter ] (Fires 5W RF Amp in SENDING)
+```
 
+## System Algorithm
+```text
+The SummitSafe firmware is organized around a three-state Finite State Machine (FSM):
 
+- **POLLING:** Continuously monitors sensor inputs and manual emergency activation.
+- **PENDING:** Activates user feedback and GPS, allowing the user to dismiss the emergency.
+- **SENDING:** Initiates the emergency transmission procedure when the pending period expires.
+```
+![SummitSafe Algorithm Flowchart](_docs/algorithm_design.svg)
