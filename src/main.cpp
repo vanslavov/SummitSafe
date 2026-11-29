@@ -1,21 +1,52 @@
-
 #include <Arduino.h>
 #include "../include/config.h"
 #include "logic/emergency_fsm.h"
+#include "drivers/sensor_temp.h"
+#include "drivers/sensor_accel.h"
+#include "drivers/sensor_pulseox.h"
 
-// =======================================
+
 // Global FSM Object
-// =======================================
-
 EmergencyFSM emergency;
-
 SystemState previousState = SystemState::POLLING;
 
+// MCP9808 temperature sensor
+TemperatureSensor temperatureSensor; // instance of the temperature sensor class
+bool temperatureReady = false;
+uint32_t lastTemperatureRead = 0;
 
-// =======================================
+
+// LIS2DW12 accelerometer
+AccelerometerSensor accelerometer; // instance of the accelerometer class
+bool accelerometerReady = false;
+uint32_t lastAccelRead = 0;
+
+
+// MAX30101 photodetector
+PulseOxSensor pulseSensor; // instance of the photodetector class
+bool pulseReady = false;
+
+
+// Latest sensor readings for combined output
+float latestTemperature = 0.0f;
+
+float latestAccelX = 0.0f;
+float latestAccelY = 0.0f;
+float latestAccelZ = 0.0f;
+
+uint32_t latestRed = 0;
+uint32_t latestIR = 0;
+
+//  : Track which sensors have valid readings
+bool temperatureDataValid = false;
+bool accelDataValid = false;
+bool pulseDataValid = false;
+
+//  : Timestamp of last combined sensor output
+uint32_t lastSensorPrint = 0;
+
+
 // Helper: Convert state to text
-// =======================================
-
 const char* stateName(SystemState state) {
     switch (state) {
         case SystemState::POLLING:
@@ -32,10 +63,7 @@ const char* stateName(SystemState state) {
 }
 
 
-// =======================================
 // Print current system status
-// =======================================
-
 void printStatus() {
     Serial.print("[STATUS] State: ");
     Serial.println(stateName(emergency.getState()));
@@ -51,10 +79,7 @@ void printStatus() {
 }
 
 
-// =======================================
 // Serial Commands
-// =======================================
-
 void processCommand(char command) {
 
     switch (command) {
@@ -92,46 +117,197 @@ void processCommand(char command) {
 }
 
 
-// =======================================
 // Arduino Setup
-// =======================================
-
 void setup() {
     Serial.begin(Config::SERIAL_BAUD_RATE);
 
     pinMode(Config::STATUS_LED_PIN, OUTPUT);
 
-    emergency.begin();
-
-    previousState = emergency.getState();
-
     Serial.println("=================================");
     Serial.println("       SummitSafe Firmware       ");
     Serial.println("=================================");
 
+    emergency.begin();
+    previousState = emergency.getState();
+
     Serial.println("[SYSTEM] FSM initialized");
     Serial.println("[SYSTEM] Commands: m, c, r, s");
+
+    // Initialize the MCP9808
+    temperatureReady = temperatureSensor.begin();
+
+    if (temperatureReady) {
+        Serial.println("[TEMP] MCP9808 initialized successfully");
+    } else {
+        Serial.println("[TEMP] ERROR: MCP9808 not detected");
+    }
+
+
+    //  : Initialize the LIS2DW12 accelerometer
+    accelerometerReady = accelerometer.begin();
+
+    if (accelerometerReady) {
+        Serial.println("[ACCEL] LIS2DW12 initialized successfully");
+    } else {
+        Serial.println("[ACCEL] ERROR: LIS2DW12 not detected");
+    }
+
+
+    //  : Initialize the MAX30101 photodetector
+    pulseReady = pulseSensor.begin();
+
+    if (pulseReady) {
+        Serial.println("[PULSE] MAX30101 initialized successfully");
+    } else {
+        Serial.println("[PULSE] ERROR: MAX30101 not detected");
+    }
+
 
     printStatus();
 }
 
 
-// =======================================
 // Arduino Main Loop
-// =======================================
-
 void loop() {
 
-    // 1. Read Serial Monitor commands
+    // Read Serial Monitor commands
     while (Serial.available() > 0) {
         char command = Serial.read();
         processCommand(command);
     }
 
-    // 2. Update the emergency FSM
+    // Update the emergency FSM
     emergency.update();
 
-    // 3. Detect state changes
+    // MCP9808 Temperature Monitoring
+    // Read temperature every 2 seconds
+    // Read temperature at the configured interval
+    if (millis() - lastTemperatureRead >= Config::TEMP_POLL_INTERVAL_MS) {
+
+        lastTemperatureRead = millis();
+
+        if (temperatureReady) {
+
+            float temperatureC = 0.0f;
+
+            if (temperatureSensor.readCelsius(temperatureC)) {
+
+                //  : Store latest temperature
+                latestTemperature = temperatureC;
+                temperatureDataValid = true;
+
+            } else {
+
+                Serial.println("[TEMP] Temperature read failed");
+            }
+        }
+    }
+
+
+    // LIS2DW12 Accelerometer Monitoring
+    // Read acceleration at the configured interval
+    if (millis() - lastAccelRead >= Config::ACCEL_POLL_INTERVAL_MS) {
+
+        lastAccelRead = millis();
+
+        if (accelerometerReady) {
+
+            // Acceleration along X, Y and Z axes in g
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+
+            if (accelerometer.readAcceleration(x, y, z)) {
+
+                // Store latest acceleration
+                latestAccelX = x;
+                latestAccelY = y;
+                latestAccelZ = z;
+                accelDataValid = true;
+
+            } else {
+
+                Serial.println("[ACCEL] Acceleration read failed");
+            }
+        }
+    }
+
+
+    // MAX30101 Photodetector Monitoring
+    // Continuously collect available optical measurements
+    if (pulseReady) {
+
+        // Read the available samples from the FIFO
+        bool newSample = pulseSensor.update();
+
+        // Store latest red and IR measurements
+        if (newSample) {
+
+            latestRed = pulseSensor.getRed();
+            latestIR = pulseSensor.getIR();
+
+            pulseDataValid = true;
+        }
+    }
+
+
+    // Print all sensor readings together with timestamp
+    if (millis() - lastSensorPrint >=
+        Config::SENSOR_PRINT_INTERVAL_MS) {
+
+        lastSensorPrint = millis();
+
+        // Timestamp in milliseconds since startup
+        Serial.print("[DATA] t=");
+        Serial.print(lastSensorPrint);
+        Serial.print(" ms | ");
+
+        // Temperature
+        Serial.print("Temp=");
+
+        if (temperatureDataValid) {
+            Serial.print(latestTemperature, 2);
+            Serial.print(" C");
+        } else {
+            Serial.print("N/A");
+        }
+
+        // Accelerometer
+        Serial.print(" | X=");
+
+        if (accelDataValid) {
+
+            Serial.print(latestAccelX, 3);
+            Serial.print("g Y=");
+            Serial.print(latestAccelY, 3);
+            Serial.print("g Z=");
+            Serial.print(latestAccelZ, 3);
+            Serial.print("g");
+
+        } else {
+
+            Serial.print("N/A Y=N/A Z=N/A");
+        }
+
+        // Photodetector
+        Serial.print(" | RED=");
+
+        if (pulseDataValid) {
+
+            Serial.print(latestRed);
+            Serial.print(" IR=");
+            Serial.print(latestIR);
+
+        } else {
+
+            Serial.print("N/A IR=N/A");
+        }
+
+        Serial.println();
+    }
+
+
+    // Detect state changes
     SystemState currentState = emergency.getState();
 
     if (currentState != previousState) {
@@ -143,7 +319,7 @@ void loop() {
         previousState = currentState;
     }
 
-    // 4. Handle simulated transmission requests
+    // Handle simulated transmission requests
     if (emergency.consumeSendRequest()) {
         Serial.println(
             "[SIMULATION] Emergency message requested"
@@ -153,7 +329,7 @@ void loop() {
         );
     }
 
-    // 5. LED feedback for current state
+    // LED feedback for current state
     uint32_t now = millis();
 
     bool ledOn = false;
